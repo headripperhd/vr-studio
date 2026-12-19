@@ -230,10 +230,8 @@ def firewall_kind() -> str | None:
     if run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
         return "firewalld"
     if shutil.which("ufw") or Path("/usr/sbin/ufw").exists():
-        # Arch : ufw est activé par son service systemd (ENABLED peut rester à « no »)
-        # (sous Debian/Ubuntu le service est « active » même si ufw est désactivé, d'où le test de famille)
-        if distro()[1] == "arch" and run(["systemctl", "is-active", "--quiet", "ufw"]).returncode == 0:
-            return "ufw"
+        # ENABLED=yes dans ufw.conf est la seule source fiable : le service systemd ufw
+        # reste « active » même quand le pare-feu est désactivé.
         try:
             if re.search(r"^ENABLED=yes", Path("/etc/ufw/ufw.conf").read_text(), re.M):
                 return "ufw"
