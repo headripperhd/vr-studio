@@ -10,6 +10,12 @@
 
 ---
 
+| Conversion | Partage | Réglages |
+|---|---|---|
+| [![Conversion](docs/screenshots/conversion.png)](docs/screenshots/conversion.png) | [![Partage](docs/screenshots/partage.png)](docs/screenshots/partage.png) | [![Réglages](docs/screenshots/reglages.png)](docs/screenshots/reglages.png) |
+
+<sub>Captures faites avec des vidéos de démonstration et des valeurs fictives (adresse, utilisateur, nom du PC).</sub>
+
 ## C'est quoi ?
 
 **VR Studio** sert à regarder tes vidéos VR (180°, 360°, 3D côte à côte…) dans un **Meta Quest 2 ou Quest 3/3S**. Les vidéos restent sur ton **PC Linux** et sont lues **en streaming sur ton réseau local** : rien n'est copié dans le casque.
