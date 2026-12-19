@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QWidget)
 
 APP = "VR Studio"
-VERSION = "1.1"
+VERSION = "1.2"
 HOME = Path.home()
 USER = getpass.getuser()
 HOST = socket.gethostname()
@@ -419,6 +419,30 @@ class _Emitter(QObject):
     done = Signal(object, dict)
 
 
+def verify_video(path: Path, duration: float) -> int:
+    """Décode quelques secondes à plusieurs endroits ; renvoie le nombre d'erreurs du décodeur."""
+    errs = 0
+    points = sorted({0.0, *(duration * k for k in (0.25, 0.5, 0.75))}) if duration > 8 else [0.0]
+    for t in points:
+        r = run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t - 0):.1f}", "-t", "3",
+                 "-i", str(path), "-map", "0:v:0", "-f", "null", "-"], timeout=120)
+        errs += len([l for l in r.stderr.splitlines() if l.strip()]) + (1 if r.returncode else 0)
+    return errs
+
+
+class VerifyJob(QRunnable):
+    def __init__(self, key, path: Path, duration: float, emitter: _Emitter):
+        super().__init__()
+        self.key, self.path, self.duration, self.emitter = key, path, duration, emitter
+
+    def run(self):
+        n = verify_video(self.path, self.duration)
+        try:
+            self.emitter.done.emit(self.key, {"errors": n})
+        except RuntimeError:
+            pass
+
+
 class ProbeJob(QRunnable):
     def __init__(self, key, path: Path, emitter: _Emitter):
         super().__init__()
@@ -599,6 +623,9 @@ class ConvertPage(QWidget):
         self.pool = QThreadPool.globalInstance()
         self.emitter = _Emitter()
         self.emitter.done.connect(self._probed)
+        self.verifier = _Emitter()
+        self.verifier.done.connect(self._verified)
+        self._verifying: tuple | None = None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -736,7 +763,7 @@ class ConvertPage(QWidget):
         n = len(self.rows)
         self.count.setText(f"{n} vidéo{'s' if n > 1 else ''} · {done} terminée{'s' if done > 1 else ''}"
                            if n else "File d'attente vide")
-        running = self.proc is not None
+        running = self.busy()
         self.start_btn.setEnabled(bool(waiting) and not running and bool(shutil.which("ffmpeg")))
         self.stop_btn.setVisible(running)
         if running:
@@ -776,7 +803,8 @@ class ConvertPage(QWidget):
         h = scaled_height(info, mw) if scale else 0
         audio = ["-c:a", "copy"] if info.get("acodec") in ("aac", "mp3") else ["-c:a", "aac", "-b:a", "192k"]
         rate = ["-b:v", f"{avg}M", "-maxrate", f"{mx}M", "-bufsize", f"{mx * 2}M"]
-        common_tail = ["-g", "120", "-tag:v", "hvc1", *audio, "-map_metadata", "0",
+        # Pas de « -tag:v hvc1 » : avec hevc_vaapi (Mesa) il produit un flux HEVC corrompu (image verte).
+        common_tail = ["-g", "120", *audio, "-map_metadata", "0",
                        "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(part)]
         if encoder == "vaapi":
             node = self.cfg.render_node
@@ -866,14 +894,39 @@ class ConvertPage(QWidget):
                 row.set_state("error", "Erreur", 0)
                 row.setToolTip(msg[-1] if msg else "ffmpeg a échoué")
         else:
+            # vérifie que le fichier se décode vraiment avant de le déclarer terminé
+            self._verifying = (row, part, out, encoder)
+            row.set_state("running", "Vérification…", 1)
+            self.pool.start(VerifyJob(row, part, row.job.info.get("duration", 0), self.verifier))
+            self._refresh()
+            return
+        QTimer.singleShot(0, self._next)
+
+    def _verified(self, row, result):
+        if not self._verifying or self._verifying[0] is not row:
+            return
+        _, part, out, encoder = self._verifying
+        self._verifying = None
+        if self.stopping:
+            part.unlink(missing_ok=True)
+            row.set_state("cancelled", "Arrêtée", 0)
+        elif result.get("errors", 1) == 0:
             part.rename(out)
             note = " (processeur)" if encoder == "x265" else ""
-            row.set_state("done", f"Terminée · {human_size(out.stat().st_size)}{note}", 1)
+            row.set_state("done", f"Terminée ✓ · {human_size(out.stat().st_size)}{note}", 1)
             row.setToolTip(str(out))
+        else:
+            part.unlink(missing_ok=True)
+            if encoder == "vaapi" and not row.job.fallback:
+                row.job.fallback = True
+                row.set_state("waiting", "Fichier abîmé → nouvel essai au processeur…", 0)
+            else:
+                row.set_state("error", "Fichier abîmé", 0)
+                row.setToolTip("La vidéo convertie ne se décode pas correctement ; rien n'a été gardé.")
         QTimer.singleShot(0, self._next)
 
     def busy(self) -> bool:
-        return self.proc is not None
+        return self.proc is not None or self._verifying is not None
 
 
 # ---------------------------------------------------------------- partage Samba
