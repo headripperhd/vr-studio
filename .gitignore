@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Vidéos et fichiers de travail (jamais dans le repo)
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.m4v
+*.avi
+*.ts
+*.part.mp4
+
+# Archives, sauvegardes, éditeurs
+*.tar.gz
+*.zip
+*.bak*
+*.log
+.idea/
+.vscode/
+*.swp
+.DS_Store
